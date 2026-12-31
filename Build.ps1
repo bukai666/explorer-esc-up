@@ -1,15 +1,33 @@
-# Builds ExplorerEscUp.exe from ExplorerEscUp.cs using the .NET Framework compiler
-# that ships with Windows 10/11. No Visual Studio installation is required.
+# Builds the native Win32 ExplorerEscUp.exe with MSVC (static CRT).
 $ErrorActionPreference = 'Stop'
 
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
-$source = Join-Path $here 'ExplorerEscUp.cs'
+$source = Join-Path $here 'ExplorerEscUp.cpp'
 $output = Join-Path $here 'ExplorerEscUp.exe'
+$obj = Join-Path $here 'ExplorerEscUp.obj'
 
-$frameworkDir = if ([Environment]::Is64BitOperatingSystem) { 'Framework64' } else { 'Framework' }
-$csc = Join-Path $env:WINDIR "Microsoft.NET\$frameworkDir\v4.0.30319\csc.exe"
-if (-not (Test-Path -LiteralPath $csc)) { throw "C# compiler not found: $csc" }
+if (-not (Test-Path -LiteralPath $source)) { throw "Missing source: $source" }
 
-& $csc -nologo -target:winexe -optimize+ -platform:anycpu -r:Microsoft.CSharp.dll -out:$output $source
-if ($LASTEXITCODE -ne 0) { throw "Compilation failed with exit code $LASTEXITCODE" }
-"Built $output"
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+$vsInstall = $null
+if (Test-Path -LiteralPath $vswhere) {
+    $vsInstall = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1
+}
+if (-not $vsInstall) {
+    $fallback = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\2019\Community'
+    if (Test-Path -LiteralPath (Join-Path $fallback 'Common7\Tools\VsDevCmd.bat')) { $vsInstall = $fallback }
+}
+if (-not $vsInstall) { throw 'Visual Studio with the MSVC C++ build tools was not found.' }
+
+$vsDevCmd = Join-Path $vsInstall 'Common7\Tools\VsDevCmd.bat'
+if (-not (Test-Path -LiteralPath $vsDevCmd)) { throw "VsDevCmd.bat not found: $vsDevCmd" }
+
+$clArgs = '/nologo /O2 /MT /EHsc /W4 /utf-8 /DUNICODE /D_UNICODE /Fe:"' + $output + '" /Fo:"' + $obj + '" "' + $source + '" /link /SUBSYSTEM:WINDOWS /OPT:REF /OPT:ICF user32.lib ole32.lib oleaut32.lib shell32.lib uuid.lib'
+$command = 'call "' + $vsDevCmd + '" -arch=x64 -host_arch=x64 >nul && cl ' + $clArgs
+
+& cmd.exe /d /s /c $command
+$exitCode = $LASTEXITCODE
+if (Test-Path -LiteralPath $obj) { Remove-Item -LiteralPath $obj -Force }
+if ($exitCode -ne 0) { throw "Compilation failed with exit code $exitCode." }
+if (-not (Test-Path -LiteralPath $output)) { throw "Build finished without producing $output." }
+"Built $output ($((Get-Item -LiteralPath $output).Length) bytes)"
